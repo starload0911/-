@@ -1,0 +1,86 @@
+import cv2  # 실시간 컴퓨터 비전 및 영상 처리를 위한 OpenCV 라이브러리 임포트
+from gpiozero import Buzzer  # 라즈베리파이 GPIO 핀 제어를 위한 부저 클래스 임포트
+import time  # 시간 지연(delay) 등을 처리하기 위한 라이브러리 임포트
+
+# 능동형 부저가 연결된 라즈베리파이의 디지털 출력 핀 번호(GPIO 16)를 지정하여 객체 생성
+buzzerPin = Buzzer(16)
+
+def main():
+    # 웹캠 비디오 캡처 객체 생성 (-1은 시스템에 연결된 기본 카메라를 자동으로 탐지하여 오픈)
+    camera = cv2.VideoCapture(-1)
+    
+    # 입력 영상의 해상도 설정 (가로 해상도를 640픽셀로 설정)
+    camera.set(3, 640)
+    # 입력 영상의 해상도 설정 (세로 해상도를 480픽셀로 설정)
+    camera.set(4, 480)
+    
+    # OpenCV에서 제공하는 Haar Cascade 사전 학습 모델(XML 파일)의 절대 경로 지정
+    face_xml = cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'  # 정면 얼굴 탐지 모델
+    eye_xml = cv2.data.haarcascades + 'haarcascade_eye.xml'                  # 눈 탐지 모델
+    
+    # 지정한 XML 학습 데이터를 기반으로 얼굴 및 눈 탐지 분류기(Classifier) 객체 생성
+    face_cascade = cv2.CascadeClassifier(face_xml)
+    eye_cascade = cv2.CascadeClassifier(eye_xml)
+    
+    # 카메라가 정상적으로 열려 있고 작동하는 동안 무한 루프 수행
+    while(camera.isOpened()):
+        # 비디오 장치로부터 현재 시점의 실시간 프레임 이미지 한 장을 읽어옴
+        _, image = camera.read()
+        
+        # Haar Cascade 연산 속도를 향상시키고 데이터 량을 줄이기 위해 컬러(BGR) 영상을 흑백(Gray) 영상으로 변환
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+
+        # 흑백 이미지 전체 영역에서 정면 얼굴 탐지 수행
+        # scaleFactor: 이미지 피라미드 축소 비율 (1.1은 10%씩 축소하며 검사)
+        # minNeighbors: 얼굴 후보 영역이 최소 5번 이상 중복 검출되어야 최종 얼굴로 확정
+        # minSize: 검출할 최소 얼굴 크기를 100x100 픽셀로 제한
+        faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(100, 100), flags=cv2.CASCADE_SCALE_IMAGE)
+        
+        # 현재 프레임에서 탐지된 총 얼굴의 개수를 콘솔/터미널 창에 실시간 출력
+        print("faces detected Number: " + str(len(faces)))
+
+        # 화면에 얼굴이 1개 이상 탐지된 경우에만 하위 로직 실행
+        if len(faces):
+            # 탐지된 모든 얼굴의 좌표를 순회 (x, y: 시작 좌표, w: 가로 폭, h: 세로 높이)
+            for (x, y, w, h) in faces:
+                # 원본 컬러 영상에 탐지된 얼굴 영역을 파란색(255, 0, 0) 사각형 박스로 표시 (두께 2픽셀)
+                cv2.rectangle(image, (x, y), (x+w, y+h), (255, 0, 0), 2)
+                
+                # 전체 프레임 연산 낭비를 줄이기 위해 검출된 얼굴 영역 내의 흑백 관심영역(ROI) 추출
+                face_gray = gray[y:y+h, x:x+w]
+                # 검출된 얼굴 영역 내의 컬러 관심영역(ROI) 추출 (추후 눈 영역 시각화용)
+                face_color = image[y:y+h, x:x+w]
+                
+                # 잘라낸 얼굴 영역(face_gray) 내부에서만 눈 탐지 분류기 실행
+                eyes = eye_cascade.detectMultiScale(face_gray, scaleFactor=1.1, minNeighbors=5)
+                
+                # [졸음 판단 로직] 얼굴 영역 안에서 탐지된 눈의 개수가 1개 이하인 경우 (눈을 감았거나 떴더라도 1개만 보일 때)
+                if len(eyes) <= 1:
+                    buzzerPin.on()  # 졸음 상태로 판정하여 GPIO 16번에 연결된 능동부저 작동 (경보음 출력)
+                else:
+                    buzzerPin.off() # 눈이 정상적으로 2개 이상 보이면 안전 상태로 판정하여 부저 해제 (경보음 정지)
+                    
+                # 얼굴 내에서 탐지된 눈의 좌표를 순회하며 사각형 그리기
+                for (ex, ey, ew, eh) in eyes:
+                    # 얼굴 컬러 관심영역 위에 눈 위치를 초록색(0, 255, 0) 사각형 박스로 표시 (두께 2픽셀)
+                    cv2.rectangle(face_color, (ex, ey), (ex+ew, ey+eh), (0, 255, 0), 2)
+                    
+        # 얼굴이 아예 탐지되지 않은 경우에도 안전을 위해 경보음이 계속 울리지 않도록 부저를 꺼줌
+        else:
+            buzzerPin.off()
+                    
+        # 실시간 사각형 박스가 그려진 최종 영상 결과를 'result'라는 이름의 GUI 윈도우 창에 출력
+        cv2.imshow('result', image)
+        
+        # 키보드 입력을 1ms 동안 대기, 사용자가 영어 소문자 'q' 키를 누르면 무한 루프 탈출
+        if cv2.waitKey(1) == ord('q'):
+            break
+            
+    # 무한 루프 탈출 시 생성되었던 모든 OpenCV 윈도우 창을 메모리에서 안전하게 닫음
+    cv2.destroyAllWindows()
+    # 프로그램 종료 전 혹시 켜져 있을지 모를 부저 출력을 확실하게 꺼줌
+    buzzerPin.off()
+
+# 스크립트가 메인 프로그램으로 직접 실행될 때 main() 함수를 호출하여 제어 구동
+if __name__ == '__main__':
+    main()
