@@ -1,0 +1,32 @@
+from gpiozero import DigitalInputDevice, LED
+import time
+
+# 1. 핀 번호 설정
+gas_sensor = DigitalInputDevice(17) 
+warning_led = LED(21)               
+
+print("=== 스마트 가스 누출 감지 시스템 시작 ===")
+print("센서가 작동 중입니다. 가스나 연기를 감지하면 LED가 켜집니다.")
+print("종료하려면 Ctrl + C 를 누르세요.\n")
+
+try:
+    while True:
+        # MQ-2 가스 센서는 가스를 감지하면 신호가 0(Low)이 됨
+        if gas_sensor.value == 0:  
+            print("삐용삐용! 가스/연기 감지됨! (위험)")
+            warning_led.on()  # 빨간색 LED 켜기 (시각적 경고)
+            
+        else:
+            print("✅ 안전한 상태입니다.")
+            warning_led.off() # 빨간색 LED 끄기
+            
+        time.sleep(0.5) # 0.5초마다 센서 값 확인 (너무 빠르면 글씨가 보기 힘듦)
+
+except KeyboardInterrupt:
+    # 사용자가 Ctrl+C를 눌러서 강제로 끄면 실행되는 부분
+    print("\n프로그램을 안전하게 종료합니다.")
+    pass
+
+finally:
+    # 프로그램이 꺼질 때는 반드시 켜져 있던 LED를 꺼줌
+    warning_led.off()
